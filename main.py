@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """AstrBot 网站 / API / TCP 端口存活与 SSL 证书监控插件（astrbot_plugin_url_watchdog）。"""
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ from astrbot.api import AstrBotConfig, logger
 from astrbot.api.all import MessageChain
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.message_components import Plain
-from astrbot.api.star import Context, Star, StarTools, register
+from astrbot.api.star import Context, Star, StarTools
 
 try:
     from .hub_bridge import HUB_PROTOCOL_VERSION, emit_hub_event
@@ -27,11 +26,15 @@ except ImportError:
 
 PLUGIN_NAME = "astrbot_plugin_url_watchdog"
 PLUGIN_AUTHOR = "云晓"
-PLUGIN_DESC = "网站 / API / TCP 端口存活与 SSL 证书到期监控告警，支持 SLA 统计与生态中枢运维联动"
-PLUGIN_VERSION = "1.0.2"
+PLUGIN_DESC = (
+    "网站 / API / TCP 端口存活与 SSL 证书到期监控告警，支持 SLA 统计与生态中枢运维联动"
+)
+PLUGIN_VERSION = "1.0.3"
 PLUGIN_REPO = "https://github.com/yunxiao258/astrbot_plugin_url_watchdog"
 
-_CMD_RE = re.compile(r"^[\\/／]?\s*(?:监控|watchdog|探活|站点监控)\b\s*(.*)$", re.IGNORECASE | re.S)
+_CMD_RE = re.compile(
+    r"^[\\/／]?\s*(?:监控|watchdog|探活|站点监控)\b\s*(.*)$", re.IGNORECASE | re.DOTALL
+)
 _KW_FLAG_RE = re.compile(r"--(?:包含|关键词|kw|keyword)\s*=\s*(\S+)", re.IGNORECASE)
 _CODE_FLAG_RE = re.compile(r"--(?:状态|status|code)\s*=\s*(\d+)", re.IGNORECASE)
 
@@ -55,23 +58,33 @@ def _fmt_history_bar(hist: list[bool]) -> str:
     return "".join("🟩" if ok else "🟥" for ok in hist[-10:])
 
 
-@register(PLUGIN_NAME, PLUGIN_AUTHOR, PLUGIN_DESC, PLUGIN_VERSION, repo=PLUGIN_REPO)
 class UrlWatchdogPlugin(Star):
     """网站、API 与 TCP 端口存活及 SSL 证书监控告警插件。"""
 
     HUB_PROTOCOL_VERSION = HUB_PROTOCOL_VERSION
 
-    def __init__(self, context: Context, config: AstrBotConfig | None = None, data_dir: str | None = None) -> None:
+    def __init__(
+        self,
+        context: Context,
+        config: AstrBotConfig | None = None,
+        data_dir: str | None = None,
+    ) -> None:
         super().__init__(context)
         self.config: dict[str, Any] = config if isinstance(config, dict) else {}
         if data_dir:
             self.data_dir = os.path.abspath(data_dir)
         else:
             try:
-                self.data_dir = os.path.abspath(str(StarTools.get_data_dir(PLUGIN_NAME)))
+                self.data_dir = os.path.abspath(
+                    str(StarTools.get_data_dir(PLUGIN_NAME))
+                )
             except Exception:
-                base_data = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-                self.data_dir = os.path.join(os.path.abspath(base_data), "plugin_data", PLUGIN_NAME)
+                base_data = os.path.dirname(
+                    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                )
+                self.data_dir = os.path.join(
+                    os.path.abspath(base_data), "plugin_data", PLUGIN_NAME
+                )
         self.store = WatchdogStorage(self.data_dir)
         self._loop_task: asyncio.Task | None = None
         self._running = False
@@ -111,7 +124,11 @@ class UrlWatchdogPlugin(Star):
                 return True
         except Exception:
             pass
-        admins = {x.strip() for x in self._cfg_str("admin_user_ids", "").split(",") if x.strip()}
+        admins = {
+            x.strip()
+            for x in self._cfg_str("admin_user_ids", "").split(",")
+            if x.strip()
+        }
         return str(event.get_sender_id() or "").strip() in admins
 
     @staticmethod
@@ -165,7 +182,9 @@ class UrlWatchdogPlugin(Star):
         except Exception as exc:
             logger.warning(f"【{PLUGIN_NAME}】推送告警到 {umo} 失败: {exc}")
 
-    async def probe_one_and_alert(self, umo: str, item: dict[str, Any], *, notify: bool = True) -> dict[str, Any]:
+    async def probe_one_and_alert(
+        self, umo: str, item: dict[str, Any], *, notify: bool = True
+    ) -> dict[str, Any]:
         prev_down_since = float(item.get("down_since", 0.0) or 0.0)
         res = await self._probe_wrapper(item)
         fail_th = self._cfg_int("fail_threshold", 2, min_val=1)
@@ -197,7 +216,11 @@ class UrlWatchdogPlugin(Star):
                 self.context,
             )
         elif notify and transition == "recovered":
-            down_dur = int(max(0.0, time.time() - prev_down_since)) if prev_down_since > 0 else 0
+            down_dur = (
+                int(max(0.0, time.time() - prev_down_since))
+                if prev_down_since > 0
+                else 0
+            )
             summary = f"站点「{item['name']}」已恢复正常（耗时 {res.get('latency_ms', 0)}ms，持续中断约 {down_dur}s）"
             await self._push(
                 umo,
@@ -225,12 +248,23 @@ class UrlWatchdogPlugin(Star):
         ssl_days = item.get("ssl_days_left")
         warn_days = self._cfg_int("ssl_warn_days", 14, min_val=1)
         today = datetime.now().strftime("%Y-%m-%d")
-        if notify and ssl_days is not None and int(ssl_days) <= warn_days and item.get("last_ssl_alert_day") != today:
+        if (
+            notify
+            and ssl_days is not None
+            and int(ssl_days) <= warn_days
+            and item.get("last_ssl_alert_day") != today
+        ):
             item["last_ssl_alert_day"] = today
             self.store.save()
             days_int = int(ssl_days)
-            expiry_desc = f"证书已过期 {abs(days_int)} 天" if days_int < 0 else f"证书仅剩 {days_int} 天过期"
-            summary = f"SSL 证书临期预警：「{item['name']}」({item['target']}) {expiry_desc}"
+            expiry_desc = (
+                f"证书已过期 {abs(days_int)} 天"
+                if days_int < 0
+                else f"证书仅剩 {days_int} 天过期"
+            )
+            summary = (
+                f"SSL 证书临期预警：「{item['name']}」({item['target']}) {expiry_desc}"
+            )
             await self._push(
                 umo,
                 f"⚠️ SSL 证书临期预警\n"
@@ -266,7 +300,9 @@ class UrlWatchdogPlugin(Star):
                 r = await self.probe_one_and_alert(umo, item, notify=True)
                 return bool(r.get("ok"))
 
-        results = await asyncio.gather(*(_worker(u, it) for u, it in targets), return_exceptions=True)
+        results = await asyncio.gather(
+            *(_worker(u, it) for u, it in targets), return_exceptions=True
+        )
         for r in results:
             if r is True:
                 up += 1
@@ -282,7 +318,11 @@ class UrlWatchdogPlugin(Star):
         raw = str(getattr(event, "message_str", "") or "").strip()
         m = _CMD_RE.match(raw)
         rest = (m.group(1) or "").strip() if m else ""
-        umo = str(getattr(event, "unified_msg_origin", "") or getattr(event, "session", "") or "default")
+        umo = str(
+            getattr(event, "unified_msg_origin", "")
+            or getattr(event, "session", "")
+            or "default"
+        )
 
         if not rest or rest in ("帮助", "help", "?"):
             return self._reply(
@@ -302,12 +342,26 @@ class UrlWatchdogPlugin(Star):
         if sub in ("列表", "状态", "list", "status"):
             items = self.store.list_targets(umo)
             if not items:
-                return self._reply(event, "当前会话暂无监控目标。示例：/监控 添加 官网 https://example.com")
-            lines = [f"🩺 服务监控看板（共 {len(items)} 项）：", "━━━━━━━━━━━━━━━━━━━━━━"]
+                return self._reply(
+                    event,
+                    "当前会话暂无监控目标。示例：/监控 添加 官网 https://example.com",
+                )
+            lines = [
+                f"🩺 服务监控看板（共 {len(items)} 项）：",
+                "━━━━━━━━━━━━━━━━━━━━━━",
+            ]
             for it in items:
-                st_icon = "🟢" if it.get("state") == "up" else ("🔴" if it.get("state") == "down" else "⚪")
+                st_icon = (
+                    "🟢"
+                    if it.get("state") == "up"
+                    else ("🔴" if it.get("state") == "down" else "⚪")
+                )
                 pause_s = " [已暂停]" if not it.get("enabled", True) else ""
-                ssl_s = f" ｜ SSL:{it['ssl_days_left']}天" if it.get("ssl_days_left") is not None else ""
+                ssl_s = (
+                    f" ｜ SSL:{it['ssl_days_left']}天"
+                    if it.get("ssl_days_left") is not None
+                    else ""
+                )
                 lines.append(
                     f"{st_icon} #{it['id']} {it['name']}{pause_s} — SLA {_fmt_sla(it)} ｜ {it.get('last_latency_ms', 0)}ms{ssl_s}\n"
                     f"   {it['target']}\n"
@@ -317,14 +371,20 @@ class UrlWatchdogPlugin(Star):
             return self._reply(event, "\n".join(lines))
 
         if sub in ("证书", "ssl"):
-            items = [x for x in self.store.list_targets(umo) if str(x.get("target", "")).lower().startswith("https://")]
+            items = [
+                x
+                for x in self.store.list_targets(umo)
+                if str(x.get("target", "")).lower().startswith("https://")
+            ]
             if not items:
                 return self._reply(event, "当前会话暂无 HTTPS 监控站点")
             lines = ["🔐 HTTPS 站点 SSL 证书健康报告："]
             for it in items:
                 days = it.get("ssl_days_left")
                 if days is None:
-                    lines.append(f"- #{it['id']} {it['name']}：待检测（可发送 /监控 探活 {it['id']}）")
+                    lines.append(
+                        f"- #{it['id']} {it['name']}：待检测（可发送 /监控 探活 {it['id']}）"
+                    )
                 else:
                     icon = "🟢" if days > 30 else ("🟡" if days > 14 else "🔴")
                     lines.append(f"- {icon} #{it['id']} {it['name']}：剩余 {days} 天")
@@ -348,7 +408,10 @@ class UrlWatchdogPlugin(Star):
                 tail = _CODE_FLAG_RE.sub("", tail)
             toks = tail.strip().split()
             if len(toks) < 2:
-                return self._reply(event, "用法：/监控 添加 <名称> <https://... 或 tcp://host:port> [--包含=词] [--状态=200]")
+                return self._reply(
+                    event,
+                    "用法：/监控 添加 <名称> <https://... 或 tcp://host:port> [--包含=词] [--状态=200]",
+                )
             target_url = toks[-1]
             name = " ".join(toks[:-1])
             try:
@@ -362,12 +425,27 @@ class UrlWatchdogPlugin(Star):
                 return self._reply(event, f"🛡️ 目标校验未通过：{sec_err}")
             for ex in self.store.list_targets(umo):
                 if ex.get("target") == norm:
-                    return self._reply(event, f"该目标已存在于监控 #{ex['id']}「{ex['name']}」")
-            item = self.store.add_target(umo, name, norm, keyword=kw, expected_status=expected_code)
+                    return self._reply(
+                        event, f"该目标已存在于监控 #{ex['id']}「{ex['name']}」"
+                    )
+            item = self.store.add_target(
+                umo, name, norm, keyword=kw, expected_status=expected_code
+            )
             res = await self.probe_one_and_alert(umo, item, notify=False)
-            st_txt = f"🟢 在线 ({res['latency_ms']}ms)" if res["ok"] else f"🔴 异常 ({res['error']})"
-            ssl_txt = f" ｜ SSL 剩余 {res['ssl_days_left']} 天" if res.get("ssl_days_left") is not None else ""
-            return self._reply(event, f"✅ 已添加监控 #{item['id']}「{item['name']}」\n地址：{item['target']}\n首次探活：{st_txt}{ssl_txt}")
+            st_txt = (
+                f"🟢 在线 ({res['latency_ms']}ms)"
+                if res["ok"]
+                else f"🔴 异常 ({res['error']})"
+            )
+            ssl_txt = (
+                f" ｜ SSL 剩余 {res['ssl_days_left']} 天"
+                if res.get("ssl_days_left") is not None
+                else ""
+            )
+            return self._reply(
+                event,
+                f"✅ 已添加监控 #{item['id']}「{item['name']}」\n地址：{item['target']}\n首次探活：{st_txt}{ssl_txt}",
+            )
 
         if sub in ("探活", "检测", "立即检测", "check", "probe"):
             items = self.store.list_targets(umo)
@@ -379,7 +457,11 @@ class UrlWatchdogPlugin(Star):
                     return self._reply(event, f"未找到监控目标 #{tail}")
                 res = await self.probe_one_and_alert(umo, it, notify=False)
                 icon = "🟢" if res["ok"] else "🔴"
-                ssl_s = f"\nSSL 证书剩余：{res['ssl_days_left']} 天" if res.get("ssl_days_left") is not None else ""
+                ssl_s = (
+                    f"\nSSL 证书剩余：{res['ssl_days_left']} 天"
+                    if res.get("ssl_days_left") is not None
+                    else ""
+                )
                 err_s = f"\n异常原因：{res['error']}" if res.get("error") else ""
                 return self._reply(
                     event,
@@ -392,7 +474,9 @@ class UrlWatchdogPlugin(Star):
                 return self._reply(event, "当前会话所有监控目标均已暂停")
             sem = asyncio.Semaphore(6)
 
-            async def _probe_one(it: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+            async def _probe_one(
+                it: dict[str, Any],
+            ) -> tuple[dict[str, Any], dict[str, Any]]:
                 async with sem:
                     return it, await self.probe_one_and_alert(umo, it, notify=False)
 
@@ -400,7 +484,10 @@ class UrlWatchdogPlugin(Star):
             lines = ["🩺 全量即时探活结果："]
             for it, res in batch:
                 icon = "🟢" if res["ok"] else "🔴"
-                lines.append(f"{icon} #{it['id']} {it['name']} · {res['latency_ms']}ms" + (f" · {res['error'][:45]}" if res.get("error") else ""))
+                lines.append(
+                    f"{icon} #{it['id']} {it['name']} · {res['latency_ms']}ms"
+                    + (f" · {res['error'][:45]}" if res.get("error") else "")
+                )
             return self._reply(event, "\n".join(lines))
 
         if sub in ("暂停", "pause", "恢复", "resume"):
@@ -413,7 +500,10 @@ class UrlWatchdogPlugin(Star):
                 return self._reply(event, f"未找到监控目标 #{tail}")
             it["enabled"] = sub in ("恢复", "resume")
             self.store.save()
-            return self._reply(event, f"✅ 监控 #{it['id']}「{it['name']}」已{'恢复' if it['enabled'] else '暂停'}")
+            return self._reply(
+                event,
+                f"✅ 监控 #{it['id']}「{it['name']}」已{'恢复' if it['enabled'] else '暂停'}",
+            )
 
         if sub in ("删除", "del", "remove", "rm"):
             if self._cfg_bool("admin_only_manage", True) and not self._is_admin(event):
@@ -440,10 +530,18 @@ class UrlWatchdogPlugin(Star):
                 "异常": ov["down"],
                 "总SLA": f"{ov['overall_sla']}%",
             },
-            "actions": ["get_overview", "list_targets", "add_target", "remove_target", "probe_all"],
+            "actions": [
+                "get_overview",
+                "list_targets",
+                "add_target",
+                "remove_target",
+                "probe_all",
+            ],
         }
 
-    async def hub_action(self, action: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def hub_action(
+        self, action: str, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         p = params or {}
         if action == "get_overview":
             return {"ok": True, "data": self.store.stats_overview()}
@@ -451,7 +549,13 @@ class UrlWatchdogPlugin(Star):
             umo = str(p.get("umo", "")).strip()
             if umo:
                 return {"ok": True, "data": {"targets": self.store.list_targets(umo)}}
-            return {"ok": True, "data": {"overview": self.store.stats_overview(), "targets": self.store.targets}}
+            return {
+                "ok": True,
+                "data": {
+                    "overview": self.store.stats_overview(),
+                    "targets": self.store.targets,
+                },
+            }
         if action == "add_target":
             umo = str(p.get("umo", "")).strip()
             name = str(p.get("name", "")).strip()
@@ -477,7 +581,10 @@ class UrlWatchdogPlugin(Star):
                 return {"ok": False, "error": str(exc)}
             for ex in existing:
                 if ex.get("target") == norm:
-                    return {"ok": False, "error": f"该目标已存在于监控 #{ex['id']}「{ex['name']}」"}
+                    return {
+                        "ok": False,
+                        "error": f"该目标已存在于监控 #{ex['id']}「{ex['name']}」",
+                    }
             item = self.store.add_target(
                 umo,
                 name,
@@ -485,7 +592,14 @@ class UrlWatchdogPlugin(Star):
                 keyword=str(p.get("keyword", "")),
                 expected_status=expected_status,
             )
-            return {"ok": True, "data": {"id": item["id"], "name": item["name"], "target": item["target"]}}
+            return {
+                "ok": True,
+                "data": {
+                    "id": item["id"],
+                    "name": item["name"],
+                    "target": item["target"],
+                },
+            }
         if action == "remove_target":
             umo = str(p.get("umo", "")).strip()
             try:
@@ -495,7 +609,11 @@ class UrlWatchdogPlugin(Star):
             if not umo or tid <= 0:
                 return {"ok": False, "error": "缺少 umo 或 target_id"}
             rem = self.store.remove_target(umo, tid)
-            return {"ok": bool(rem), "data": rem or {}, "error": "" if rem else f"未找到监控 #{tid}"}
+            return {
+                "ok": bool(rem),
+                "data": rem or {},
+                "error": "" if rem else f"未找到监控 #{tid}",
+            }
         if action == "probe_all":
             res = await self.probe_all_targets()
             return {"ok": True, "data": res}

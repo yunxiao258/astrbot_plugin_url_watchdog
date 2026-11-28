@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """网站存活监控目标与 SLA 统计持久化存储。"""
 
 from __future__ import annotations
@@ -118,7 +117,9 @@ class WatchdogStorage:
                 return removed
         return None
 
-    def record_result(self, item: dict[str, Any], result: dict[str, Any], *, fail_threshold: int = 2) -> str:
+    def record_result(
+        self, item: dict[str, Any], result: dict[str, Any], *, fail_threshold: int = 2
+    ) -> str:
         """更新监控项统计并返回状态转换事件类型：'' | 'down' | 'recovered'。"""
         now = time.time()
         ok = bool(result.get("ok"))

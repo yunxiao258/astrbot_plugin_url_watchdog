@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """astrbot_plugin_url_watchdog 单元测试：SSRF 校验、真实本地 HTTP/TCP 探活、宕机防抖恢复与 SSL 临期去重。"""
 
 import asyncio
@@ -14,8 +13,12 @@ from aiohttp import web
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from astrbot_plugin_url_watchdog.main import PLUGIN_VERSION, UrlWatchdogPlugin  # noqa: E402
-from astrbot_plugin_url_watchdog.prober import UnsafeTargetError, probe_target, validate_target  # noqa: E402
+from astrbot_plugin_url_watchdog.main import PLUGIN_VERSION, UrlWatchdogPlugin
+from astrbot_plugin_url_watchdog.prober import (
+    UnsafeTargetError,
+    probe_target,
+    validate_target,
+)
 
 
 class _FakeContext:
@@ -27,7 +30,13 @@ class _FakeContext:
 
 
 class _FakeEvent:
-    def __init__(self, text: str, uid: str = "admin1", umo: str = "onebot:GroupMessage:10001", admin: bool = True) -> None:
+    def __init__(
+        self,
+        text: str,
+        uid: str = "admin1",
+        umo: str = "onebot:GroupMessage:10001",
+        admin: bool = True,
+    ) -> None:
         self.message_str = text
         self.unified_msg_origin = umo
         self.session = umo
@@ -50,7 +59,11 @@ class TestUrlWatchdog(unittest.TestCase):
         self.ctx = _FakeContext()
         self.plugin = UrlWatchdogPlugin(
             self.ctx,
-            config={"allow_private_targets": True, "fail_threshold": 2, "ssl_warn_days": 14},
+            config={
+                "allow_private_targets": True,
+                "fail_threshold": 2,
+                "ssl_warn_days": 14,
+            },
             data_dir=self.tmp,
         )
 
@@ -81,7 +94,9 @@ class TestUrlWatchdog(unittest.TestCase):
         with self.assertRaises(UnsafeTargetError):
             validate_target("tcp://example.com", allow_private=True, resolve_dns=False)
         # 开启 allow_private 后允许监控局域网/回环服务
-        t, host, port = validate_target("tcp://127.0.0.1:9999", allow_private=True, resolve_dns=False)
+        t, host, port = validate_target(
+            "tcp://127.0.0.1:9999", allow_private=True, resolve_dns=False
+        )
         self.assertEqual((host, port), ("127.0.0.1", 9999))
         self.assertEqual(t, "tcp://127.0.0.1:9999")
 
@@ -98,15 +113,26 @@ class TestUrlWatchdog(unittest.TestCase):
             await site.start()
             port = int(site._server.sockets[0].getsockname()[1])
             try:
-                ok_res = await probe_target(f"http://127.0.0.1:{port}/health", keyword="service_ok", expected_status=200, allow_private=True)
+                ok_res = await probe_target(
+                    f"http://127.0.0.1:{port}/health",
+                    keyword="service_ok",
+                    expected_status=200,
+                    allow_private=True,
+                )
                 self.assertTrue(ok_res["ok"])
                 self.assertEqual(ok_res["status_code"], 200)
 
-                bad_kw = await probe_target(f"http://127.0.0.1:{port}/health", keyword="NOT_FOUND", allow_private=True)
+                bad_kw = await probe_target(
+                    f"http://127.0.0.1:{port}/health",
+                    keyword="NOT_FOUND",
+                    allow_private=True,
+                )
                 self.assertFalse(bad_kw["ok"])
                 self.assertIn("关键词", bad_kw["error"])
 
-                tcp_ok = await probe_target(f"tcp://127.0.0.1:{port}", allow_private=True)
+                tcp_ok = await probe_target(
+                    f"tcp://127.0.0.1:{port}", allow_private=True
+                )
                 self.assertTrue(tcp_ok["ok"])
             finally:
                 await runner.cleanup()
@@ -115,13 +141,39 @@ class TestUrlWatchdog(unittest.TestCase):
 
     def test_debounce_down_recovery_and_ssl_alert_dedup(self) -> None:
         umo = "onebot:GroupMessage:10001"
-        item = self.plugin.store.add_target(umo, "核心API", "https://api.example.com/health")
+        item = self.plugin.store.add_target(
+            umo, "核心API", "https://api.example.com/health"
+        )
 
         seq = [
-            {"ok": False, "status_code": 502, "latency_ms": 120, "ssl_days_left": None, "error": "HTTP 502"},
-            {"ok": False, "status_code": 502, "latency_ms": 130, "ssl_days_left": None, "error": "HTTP 502"},
-            {"ok": True, "status_code": 200, "latency_ms": 45, "ssl_days_left": 7, "error": ""},
-            {"ok": True, "status_code": 200, "latency_ms": 40, "ssl_days_left": 7, "error": ""},
+            {
+                "ok": False,
+                "status_code": 502,
+                "latency_ms": 120,
+                "ssl_days_left": None,
+                "error": "HTTP 502",
+            },
+            {
+                "ok": False,
+                "status_code": 502,
+                "latency_ms": 130,
+                "ssl_days_left": None,
+                "error": "HTTP 502",
+            },
+            {
+                "ok": True,
+                "status_code": 200,
+                "latency_ms": 45,
+                "ssl_days_left": 7,
+                "error": "",
+            },
+            {
+                "ok": True,
+                "status_code": 200,
+                "latency_ms": 40,
+                "ssl_days_left": 7,
+                "error": "",
+            },
         ]
         idx = {"i": 0}
 
@@ -161,15 +213,25 @@ class TestUrlWatchdog(unittest.TestCase):
         self.assertEqual(st["version"], PLUGIN_VERSION)
 
         async def _run():
-            res = await self.plugin.hub_action("add_target", {"umo": "g:1", "name": "Demo", "target": "https://example.com"})
+            res = await self.plugin.hub_action(
+                "add_target",
+                {"umo": "g:1", "name": "Demo", "target": "https://example.com"},
+            )
             self.assertTrue(res["ok"])
-            dup = await self.plugin.hub_action("add_target", {"umo": "g:1", "name": "Demo2", "target": "https://example.com"})
+            dup = await self.plugin.hub_action(
+                "add_target",
+                {"umo": "g:1", "name": "Demo2", "target": "https://example.com"},
+            )
             self.assertFalse(dup["ok"])
-            bad_rm = await self.plugin.hub_action("remove_target", {"umo": "g:1", "target_id": "bad"})
+            bad_rm = await self.plugin.hub_action(
+                "remove_target", {"umo": "g:1", "target_id": "bad"}
+            )
             self.assertFalse(bad_rm["ok"])
             ov = await self.plugin.hub_action("get_overview", {})
             self.assertEqual(ov["data"]["total"], 1)
-            rm = await self.plugin.hub_action("remove_target", {"umo": "g:1", "target_id": res["data"]["id"]})
+            rm = await self.plugin.hub_action(
+                "remove_target", {"umo": "g:1", "target_id": res["data"]["id"]}
+            )
             self.assertTrue(rm["ok"])
 
         asyncio.run(_run())

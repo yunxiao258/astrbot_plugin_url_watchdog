@@ -10,7 +10,14 @@ help: |
   - /监控 证书：查看所有 HTTPS 站点 SSL 证书剩余天数
   - /监控 暂停 <编号> / 恢复 <编号> / 删除 <编号>
   - /监控 帮助：查看完整说明
-version: 1.0.2
+version: 1.0.3
 author: 云晓
 repo: https://github.com/yunxiao258/astrbot_plugin_url_watchdog
 astrbot_version: ">=4.0.0"
+social_link: https://github.com/yunxiao258
+tags:
+  - monitor
+  - uptime
+  - devops
+  - 拨测
+  - 告警
