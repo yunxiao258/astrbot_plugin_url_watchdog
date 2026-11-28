@@ -17,6 +17,11 @@ from astrbot.api.message_components import Plain
 from astrbot.api.star import Context, Star, StarTools, register
 
 try:
+    from astrbot.core.utils.astrbot_path import get_astrbot_data_path
+except Exception:
+    get_astrbot_data_path = None  # type: ignore[assignment]
+
+try:
     from .hub_bridge import HUB_PROTOCOL_VERSION, emit_hub_event
     from .prober import UnsafeTargetError, probe_target, validate_target
     from .storage import WatchdogStorage
@@ -28,7 +33,7 @@ except ImportError:
 PLUGIN_NAME = "astrbot_plugin_url_watchdog"
 PLUGIN_AUTHOR = "云晓"
 PLUGIN_DESC = "网站 / API / TCP 端口存活与 SSL 证书到期监控告警，支持 SLA 统计与生态中枢运维联动"
-PLUGIN_VERSION = "1.0.0"
+PLUGIN_VERSION = "1.0.1"
 PLUGIN_REPO = "https://github.com/yunxiao258/astrbot_plugin_url_watchdog"
 
 _CMD_RE = re.compile(r"^[\\/／]?\s*(?:监控|watchdog|探活|站点监控)\b\s*(.*)$", re.IGNORECASE | re.S)
@@ -70,7 +75,12 @@ class UrlWatchdogPlugin(Star):
             try:
                 self.data_dir = os.path.abspath(str(StarTools.get_data_dir(PLUGIN_NAME)))
             except Exception:
-                self.data_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugin_data", PLUGIN_NAME)
+                base_data = (
+                    get_astrbot_data_path()
+                    if callable(get_astrbot_data_path)
+                    else os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+                )
+                self.data_dir = os.path.join(os.path.abspath(base_data), "plugin_data", PLUGIN_NAME)
         self.store = WatchdogStorage(self.data_dir)
         self._loop_task: asyncio.Task | None = None
         self._running = False
@@ -227,12 +237,14 @@ class UrlWatchdogPlugin(Star):
         if notify and ssl_days is not None and int(ssl_days) <= warn_days and item.get("last_ssl_alert_day") != today:
             item["last_ssl_alert_day"] = today
             self.store.save()
-            summary = f"SSL 证书临期预警：「{item['name']}」({item['target']}) 证书仅剩 {ssl_days} 天过期"
+            days_int = int(ssl_days)
+            expiry_desc = f"证书已过期 {abs(days_int)} 天" if days_int < 0 else f"证书仅剩 {days_int} 天过期"
+            summary = f"SSL 证书临期预警：「{item['name']}」({item['target']}) {expiry_desc}"
             await self._push(
                 umo,
                 f"⚠️ SSL 证书临期预警\n"
                 f"目标：#{item['id']} {item['name']} ({item['target']})\n"
-                f"剩余有效期：{ssl_days} 天（阈值 ≤ {warn_days} 天），请及时续期！",
+                f"证书状态：{expiry_desc}（预警阈值 ≤ {warn_days} 天），请及时续期！",
             )
             emit_hub_event(
                 PLUGIN_NAME,
@@ -357,6 +369,9 @@ class UrlWatchdogPlugin(Star):
                 )
             except UnsafeTargetError as sec_err:
                 return self._reply(event, f"🛡️ 目标校验未通过：{sec_err}")
+            for ex in self.store.list_targets(umo):
+                if ex.get("target") == norm:
+                    return self._reply(event, f"该目标已存在于监控 #{ex['id']}「{ex['name']}」")
             item = self.store.add_target(umo, name, norm, keyword=kw, expected_status=expected_code)
             res = await self.probe_one_and_alert(umo, item, notify=False)
             st_txt = f"🟢 在线 ({res['latency_ms']}ms)" if res["ok"] else f"🔴 异常 ({res['error']})"
@@ -381,11 +396,18 @@ class UrlWatchdogPlugin(Star):
                     f"地址：{it['target']}\n"
                     f"耗时：{res['latency_ms']} ms ｜ HTTP 状态：{res['status_code'] or 'TCP'} ｜ SLA：{_fmt_sla(it)}{ssl_s}{err_s}",
                 )
+            enabled_items = [it for it in items if it.get("enabled", True)]
+            if not enabled_items:
+                return self._reply(event, "当前会话所有监控目标均已暂停")
+            sem = asyncio.Semaphore(6)
+
+            async def _probe_one(it: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+                async with sem:
+                    return it, await self.probe_one_and_alert(umo, it, notify=False)
+
+            batch = await asyncio.gather(*(_probe_one(it) for it in enabled_items))
             lines = ["🩺 全量即时探活结果："]
-            for it in items:
-                if not it.get("enabled", True):
-                    continue
-                res = await self.probe_one_and_alert(umo, it, notify=False)
+            for it, res in batch:
                 icon = "🟢" if res["ok"] else "🔴"
                 lines.append(f"{icon} #{it['id']} {it['name']} · {res['latency_ms']}ms" + (f" · {res['error'][:45]}" if res.get("error") else ""))
             return self._reply(event, "\n".join(lines))
@@ -446,6 +468,14 @@ class UrlWatchdogPlugin(Star):
             if not umo or not name or not target:
                 return {"ok": False, "error": "缺少 umo / name / target"}
             try:
+                expected_status = max(0, int(p.get("expected_status", 0) or 0))
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "expected_status 必须为整数"}
+            max_t = self._cfg_int("max_targets_per_session", 20, min_val=1)
+            existing = self.store.list_targets(umo)
+            if len(existing) >= max_t:
+                return {"ok": False, "error": f"本会话监控目标已达上限（{max_t} 个）"}
+            try:
                 norm, _, _ = await asyncio.to_thread(
                     validate_target,
                     target,
@@ -454,17 +484,23 @@ class UrlWatchdogPlugin(Star):
                 )
             except UnsafeTargetError as exc:
                 return {"ok": False, "error": str(exc)}
+            for ex in existing:
+                if ex.get("target") == norm:
+                    return {"ok": False, "error": f"该目标已存在于监控 #{ex['id']}「{ex['name']}」"}
             item = self.store.add_target(
                 umo,
                 name,
                 norm,
                 keyword=str(p.get("keyword", "")),
-                expected_status=int(p.get("expected_status", 0) or 0),
+                expected_status=expected_status,
             )
             return {"ok": True, "data": {"id": item["id"], "name": item["name"], "target": item["target"]}}
         if action == "remove_target":
             umo = str(p.get("umo", "")).strip()
-            tid = int(p.get("target_id", 0) or 0)
+            try:
+                tid = int(p.get("target_id", 0) or 0)
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "target_id 必须为整数"}
             if not umo or tid <= 0:
                 return {"ok": False, "error": "缺少 umo 或 target_id"}
             rem = self.store.remove_target(umo, tid)

@@ -60,16 +60,22 @@ class TestUrlWatchdog(unittest.TestCase):
 
     def test_schema_covers_all_config_keys(self) -> None:
         pdir = os.path.dirname(os.path.abspath(__file__))
-        schema = json.load(open(os.path.join(pdir, "_conf_schema.json"), encoding="utf-8-sig"))
-        src = open(os.path.join(pdir, "main.py"), encoding="utf-8-sig").read()
+        with open(os.path.join(pdir, "_conf_schema.json"), encoding="utf-8-sig") as f:
+            schema = json.load(f)
+        with open(os.path.join(pdir, "main.py"), encoding="utf-8-sig") as f:
+            src = f.read()
         used = set(re.findall(r'_cfg_(?:int|bool|str)\("([^"]+)"', src))
         self.assertEqual(used, set(schema.keys()))
 
     def test_ssrf_validation_default_vs_opt_in(self) -> None:
-        with self.assertRaises(UnsafeTargetError):
-            validate_target("http://127.0.0.1:8686", allow_private=False, resolve_dns=False)
-        with self.assertRaises(UnsafeTargetError):
-            validate_target("http://169.254.169.254/latest", allow_private=False, resolve_dns=False)
+        for bad in (
+            "http://127.0.0.1:8686",
+            "http://169.254.169.254/latest",
+            "http://100.64.0.1/status",
+            "http://[::ffff:127.0.0.1]:8080/health",
+        ):
+            with self.assertRaises(UnsafeTargetError):
+                validate_target(bad, allow_private=False, resolve_dns=False)
         with self.assertRaises(UnsafeTargetError):
             validate_target("ftp://example.com", allow_private=True, resolve_dns=False)
         with self.assertRaises(UnsafeTargetError):
@@ -81,8 +87,11 @@ class TestUrlWatchdog(unittest.TestCase):
 
     def test_real_local_http_and_tcp_probe(self) -> None:
         async def _run():
+            async def _health(req):
+                return web.Response(text="service_ok_v1", status=200)
+
             app = web.Application()
-            app.router.add_get("/health", lambda req: web.Response(text="service_ok_v1", status=200))
+            app.router.add_get("/health", _health)
             runner = web.AppRunner(app, access_log=None)
             await runner.setup()
             site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -154,6 +163,10 @@ class TestUrlWatchdog(unittest.TestCase):
         async def _run():
             res = await self.plugin.hub_action("add_target", {"umo": "g:1", "name": "Demo", "target": "https://example.com"})
             self.assertTrue(res["ok"])
+            dup = await self.plugin.hub_action("add_target", {"umo": "g:1", "name": "Demo2", "target": "https://example.com"})
+            self.assertFalse(dup["ok"])
+            bad_rm = await self.plugin.hub_action("remove_target", {"umo": "g:1", "target_id": "bad"})
+            self.assertFalse(bad_rm["ok"])
             ov = await self.plugin.hub_action("get_overview", {})
             self.assertEqual(ov["data"]["total"], 1)
             rm = await self.plugin.hub_action("remove_target", {"umo": "g:1", "target_id": res["data"]["id"]})

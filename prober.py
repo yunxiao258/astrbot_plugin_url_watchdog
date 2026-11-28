@@ -24,8 +24,11 @@ def _is_non_public_ip(ip_str: str) -> bool:
         ip = ipaddress.ip_address(ip_str)
     except ValueError:
         return True
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
     return bool(
-        ip.is_private
+        not ip.is_global
+        or ip.is_private
         or ip.is_loopback
         or ip.is_link_local
         or ip.is_multicast
@@ -141,10 +144,10 @@ async def probe_target(
             ms = int((time.monotonic() - t0) * 1000)
             return {"ok": False, "status_code": 0, "latency_ms": ms, "ssl_days_left": None, "error": f"TCP 不可达：{exc}"}
 
-    # HTTP / HTTPS 探活（逐跳校验重定向防止 SSRF）
+    # HTTP / HTTPS 探活（逐跳校验重定向防止 SSRF，并同步更新最终站点主机与协议用于 SSL 检查）
     timeout = aiohttp.ClientTimeout(total=tout)
     headers = {"User-Agent": "AstrBot-URL-Watchdog/1.0"}
-    cur_url = norm
+    cur_url, cur_host, cur_port, cur_scheme = norm, host, port, scheme
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             for _ in range(4):
@@ -153,9 +156,10 @@ async def probe_target(
                         loc = resp.headers.get("Location", "").strip()
                         if loc:
                             nxt = urllib.parse.urljoin(cur_url, loc)
-                            cur_url, _, _ = await asyncio.to_thread(
+                            cur_url, cur_host, cur_port = await asyncio.to_thread(
                                 validate_target, nxt, allow_private=allow_private, resolve_dns=not allow_private
                             )
+                            cur_scheme = (urllib.parse.urlparse(cur_url).scheme or "").lower()
                             continue
                     status_code = resp.status
                     body_snippet = ""
@@ -172,8 +176,8 @@ async def probe_target(
                         err_msg = f"响应正文未匹配关键词「{keyword}」"
 
                     ssl_days = None
-                    if scheme == "https" and status_ok:
-                        ssl_days = await check_ssl_days_left(host, port, timeout_seconds=min(8, tout))
+                    if cur_scheme == "https" and status_ok:
+                        ssl_days = await check_ssl_days_left(cur_host, cur_port, timeout_seconds=min(8, tout))
 
                     return {
                         "ok": not bool(err_msg),
