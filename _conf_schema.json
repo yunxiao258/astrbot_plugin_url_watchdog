@@ -1,0 +1,42 @@
+{
+  "check_interval_seconds": {
+    "description": "后台定时探活轮询间隔（秒，最小 30 秒）",
+    "type": "int",
+    "default": 120
+  },
+  "timeout_seconds": {
+    "description": "单次 HTTP/TCP 探测超时时间（秒）",
+    "type": "int",
+    "default": 10
+  },
+  "fail_threshold": {
+    "description": "连续失败达到该次数后才触发宕机告警（防抖，最小 1 次）",
+    "type": "int",
+    "default": 2
+  },
+  "ssl_warn_days": {
+    "description": "HTTPS 站点 SSL 证书剩余天数低于等于该值时触发临期预警（每日最多提醒 1 次）",
+    "type": "int",
+    "default": 14
+  },
+  "max_targets_per_session": {
+    "description": "单个会话最多可监控的目标数量",
+    "type": "int",
+    "default": 20
+  },
+  "allow_private_targets": {
+    "description": "是否允许监控局域网/本机内网地址（默认关闭防 SSRF；如需监控家庭服务器/内网服务可由管理员手动开启）",
+    "type": "bool",
+    "default": false
+  },
+  "admin_only_manage": {
+    "description": "是否仅允许管理员增删与暂停监控目标",
+    "type": "bool",
+    "default": true
+  },
+  "admin_user_ids": {
+    "description": "额外管理员用户 ID 列表（逗号分隔）",
+    "type": "string",
+    "default": ""
+  }
+}

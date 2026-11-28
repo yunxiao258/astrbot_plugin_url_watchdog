@@ -1,0 +1,14 @@
+name: astrbot_plugin_url_watchdog
+display_name: 网站与服务存活监控
+desc: 网站 / API / TCP 端口存活探活与 SSL 证书到期监控告警：支持响应耗时、关键词断言、连续失败防抖、SLA 可用率统计与生态中枢运维告警联动
+help: |
+  统一入口：/监控（别名 /watchdog、/探活、/站点监控）
+  - /监控 添加 <名称> <https://... 或 tcp://host:port> [--包含=关键词] [--状态=200]
+  - /监控 列表 / 状态：查看全部目标状态、SLA 可用率、耗时与 SSL 剩余天数
+  - /监控 探活 [编号]：立即探测目标可用性
+  - /监控 证书：查看所有 HTTPS 站点 SSL 证书剩余天数
+  - /监控 暂停 <编号> / 恢复 <编号> / 删除 <编号>
+  - /监控 帮助：查看完整说明
+version: 1.0.0
+author: 云晓
+repo: https://github.com/yunxiao258/astrbot_plugin_url_watchdog
